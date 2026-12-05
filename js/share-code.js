@@ -1,8 +1,10 @@
 /* ============================================================
    Accordo — Codes de partage d'accordages
    Classe statique. Format : G|B + nb cordes + paires
-   note-octave (dièses) + ":" + nom encodé.
-   Ex. G6C#2G#2C#3F#3A#3D#4:M%C3%A9tal
+   note-octave (dièses) + ":" + nom brut (UTF-8).
+   Ex. G6C#2G#2C#3F#3A#3D#4:Métal
+   Le nom est stocké tel quel dans le code ; c'est url() qui
+   l'encode une seule fois pour le fragment d'URL.
    Dépend de : Music.
    ============================================================ */
 "use strict";
@@ -18,8 +20,9 @@ class ShareCode {
       const { noteIdx, oct } = Music.midiToNoteOctave(m);
       return Music.NOTES[noteIdx] + oct;
     }).join("");
-    const encodedName = encodeURIComponent(name);
-    return instChar + notes.length + noteStr + ":" + encodedName;
+    // Le nom est stocké brut (UTF-8). url() applique encodeURIComponent une
+    // seule fois sur l'ensemble du code, produisant un lien propre et court.
+    return instChar + notes.length + noteStr + ":" + name;
   }
 
   static url(code) {
@@ -40,13 +43,17 @@ class ShareCode {
     return s;
   }
 
-  // Version lisible d'un code pour l'affichage dans l'appli (nom décodé,
-  // ex. « :Métal » au lieu de « :M%C3%A9tal »). Reste importable telle
-  // quelle ; le partage web passe lui par ShareCode.url (lien encodé).
+  // Version lisible d'un code pour l'affichage dans l'appli.
+  // Depuis la suppression du double-encodage, le nom est déjà brut dans
+  // le code généré. readable() reste utile pour les anciens codes encore
+  // présents en localStorage (nom URL-encodé) : il les normalise à la volée.
   static readable(code) {
     const sep = code.indexOf(":");
     if (sep === -1) return code;
-    try { return code.slice(0, sep + 1) + decodeURIComponent(code.slice(sep + 1)); }
+    const namePart = code.slice(sep + 1);
+    // Pas de % dans le nom → déjà brut, pas besoin de décoder
+    if (!namePart.includes("%")) return code;
+    try { return code.slice(0, sep + 1) + decodeURIComponent(namePart); }
     catch (_) { return code; }
   }
 
@@ -81,10 +88,14 @@ class ShareCode {
     let name = "";
     if (i < code.length && code[i] === ":") {
       i++;
-      // decodeURIComponent lève sur un % malformé (lien tronqué…) : on
-      // retombe sur le texte brut plutôt que de faire échouer tout l'import
       const rawName = code.slice(i);
-      try { name = decodeURIComponent(rawName); } catch (_) { name = rawName; }
+      // Compatibilité avec les anciens codes (nom URL-encodé) : si le nom
+      // contient des % on tente un décodage, sinon on garde tel quel.
+      if (rawName.includes("%")) {
+        try { name = decodeURIComponent(rawName); } catch (_) { name = rawName; }
+      } else {
+        name = rawName;
+      }
       name = name.slice(0, 80);
     }
     return { instrument, notes, name };

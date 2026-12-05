@@ -22,7 +22,7 @@ class UI {
   static LANG_TEXTS = {
     tagline: "tagline", startHint: "startHint", segGuitar: "guitar", segBass: "bass",
     sheetTitle: "tunings", langTitle: "language", flatLabel: "flat", autoLabel: "auto",
-    soundLabel: "sound", micBannerText: "micBanner", micRetry: "micRetry", legalLink: "legal",
+    soundLabel: "sound", intoLabel: "intonation", micBannerText: "micBanner", micRetry: "micRetry", legalLink: "legal",
     customSheetTitle: "customSheet", customSaveBtn: "customSave", createCustomBtn: "customCreate",
     customImportBtn: "customImport", customAddLow: "customAddLow", customAddHigh: "customAddHigh",
     customShareLabel: "customShare", customShareCopy: "customCopy",
@@ -59,8 +59,9 @@ class UI {
       gauge: $("gauge"), ticks: $("ticks"), zoneArc: $("zoneArc"), needle: $("needle"),
       noteName: $("noteName"), centsLabel: $("centsLabel"), freqLabel: $("freqLabel"), statusText: $("statusText"),
       stringsRow: $("stringsRow"),
-      flatBtn: $("flatBtn"), autoBtn: $("autoBtn"), soundBtn: $("soundBtn"),
-      flatLabel: $("flatLabel"), autoLabel: $("autoLabel"), soundLabel: $("soundLabel"),
+      flatBtn: $("flatBtn"), autoBtn: $("autoBtn"), soundBtn: $("soundBtn"), intoBtn: $("intoBtn"),
+      flatLabel: $("flatLabel"), autoLabel: $("autoLabel"), soundLabel: $("soundLabel"), intoLabel: $("intoLabel"),
+      intoHint: $("intoHint"),
       calibDown: $("calibDown"), calibUp: $("calibUp"), calibValue: $("calibValue"),
       micBanner: $("micBanner"), micBannerText: $("micBannerText"), micRetry: $("micRetry"),
       legalLink: $("legalLink"),
@@ -159,6 +160,7 @@ class UI {
     if (state.selectedString >= midis.length) state.selectedString = 0;
 
     el.stringsRow.innerHTML = "";
+    el.stringsRow.classList.toggle("dense", midis.length > 6);
     midis.forEach((m, i) => {
       const btn = document.createElement("button");
       btn.className = "string-btn"
@@ -167,10 +169,12 @@ class UI {
       btn.setAttribute("aria-label",
         `${app.t("stringN")} ${midis.length - i} — ${app.midiLabel(m)}${state.tuned[i] ? " — " + app.t("inTune") : ""}`);
       if (i === state.selectedString) btn.setAttribute("aria-current", "true");
-      btn.innerHTML = `<span class="s-note" aria-hidden="true">${app.midiDisplay(m)}</span>`;
+      btn.innerHTML = `<span class="s-num" aria-hidden="true">${midis.length - i}</span>`
+        + `<span class="s-note" aria-hidden="true">${app.midiDisplay(m)}</span>`;
       btn.addEventListener("click", () => {
         state.selectedString = i;
         state.auto = false;
+        state.intoString = -1;
         state.holdStart = 0;
         if (state.soundOn) app.audio.playNote(app.midiToFreq(m));
         this.renderStrings();
@@ -192,6 +196,9 @@ class UI {
     el.flatBtn.classList.toggle("active", state.flat);
     el.autoBtn.classList.toggle("active", state.auto);
     el.soundBtn.classList.toggle("active", state.soundOn);
+    el.intoBtn.classList.toggle("active", state.intonation);
+    el.intoBtn.setAttribute("aria-pressed", String(state.intonation));
+    el.intoHint.hidden = !state.intonation;
     el.flatBtn.setAttribute("aria-pressed", String(state.flat));
     el.autoBtn.setAttribute("aria-pressed", String(state.auto));
     el.soundBtn.setAttribute("aria-pressed", String(state.soundOn));
@@ -429,14 +436,15 @@ class UI {
     const state = app.state;
     const active = state.detectedFreq > 0;
     const targetCents = active ? state.cents : 0;
-    state.displayCents += (targetCents - state.displayCents) * (UI.REDUCED_MOTION ? 1 : 0.18);
+    state.displayCents += (targetCents - state.displayCents) * (UI.REDUCED_MOTION ? 1 : 0.1);
     if (Math.abs(state.displayCents - targetCents) < 0.05) state.displayCents = targetCents;
 
     const angle = (state.displayCents / 50) * UI.MAX_ANGLE;
     el.needle.setAttribute("transform", `rotate(${angle} ${UI.GAUGE_CX} ${UI.GAUGE_CY})`);
 
     const midis = app.stringMidis();
-    const m = midis[state.selectedString];
+    const octave = active && state.octave;
+    const m = midis[state.selectedString] + (octave ? 12 : 0);
     const html = app.midiDisplay(m);
     if (el.noteName.innerHTML !== html) el.noteName.innerHTML = html;
 
@@ -451,7 +459,11 @@ class UI {
       const c = Math.round(state.cents);
       UI.setText(el.centsLabel, `${c > 0 ? "+" : ""}${c} ${app.t("cents")}`);
       UI.setText(el.freqLabel, `${state.detectedFreq.toFixed(1)} Hz`);
-      UI.setText(el.statusText, state.inTune ? app.t("inTune")
+      // À la case 12, « tendez / détendez la corde » n'aurait pas de sens :
+      // on indique l'octave et le type de jeu (harmonique ou appuyée)
+      UI.setText(el.statusText, octave
+        ? `${app.t("octave")} · ${app.t(state.harmonic ? "harmonic" : "fretted")}`
+        : state.inTune ? app.t("inTune")
         : state.cents < 0 ? app.t("tooLow")
         : app.t("tooHigh"));
     } else {
@@ -459,8 +471,26 @@ class UI {
       UI.setText(el.freqLabel, micOk ? "\u00A0" : app.t("micOff"));
       UI.setText(el.statusText, micOk ? app.t("play") : app.t("soundHint"));
     }
+    if (state.intonation) this.renderIntoHint(active, octave);
     // « micro désactivé » : masque la colonne cents pour centrer le message
     el.freqLabel.parentElement.classList.toggle("mic-off", !micOk);
+  }
+
+  // Consigne / verdict du mode intonation (case 12 comparée à la corde à vide)
+  renderIntoHint(active, octave) {
+    const { app, el } = this;
+    const state = app.state;
+    let key, cls = "";
+    if (active && octave) {
+      if (state.harmonic) key = "intoHarmonic";
+      else if (state.inTune) { key = "intoOk"; cls = "ok"; }
+      else key = state.cents > 0 ? "intoSharp" : "intoFlat";
+    } else {
+      key = state.intoString === state.selectedString ? "intoStep2" : "intoStep1";
+    }
+    UI.setText(el.intoHint, app.t(key));
+    el.intoHint.classList.toggle("ok", cls === "ok");
+    el.intoHint.classList.toggle("warn", key === "intoSharp" || key === "intoFlat" || key === "intoHarmonic");
   }
 
   // Ne met à jour le DOM que si le texte change (évite que les lecteurs

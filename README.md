@@ -16,6 +16,7 @@ Accordo is a lightweight Progressive Web App (PWA) built for beginners and pros 
 - ♭ **Flat switch** — instantly shift any tuning down a half step
 - 🔊 **Sound mode** — play realistic reference tones and tune by ear (works even without microphone access)
 - 🤖 **Auto string detection** — the tuner recognizes which string you're playing
+- ⇔ **Guided intonation** — tune the open string, then play the 12th fret: the tuner tells you whether to move the saddle forward or back, and tells a harmonic from a fretted note
 - ✅ **Guided tuning** — strings are validated one by one, with haptic feedback and a completion toast
 - 🎚 **Calibration** — adjustable reference pitch (415–465 Hz, default A4 = 440 Hz)
 - 🌍 **9 languages** — English, Français, Español, Italiano, Deutsch, Português, 中文, 日本語, 한국어 (auto-detected)
