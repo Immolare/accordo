@@ -137,18 +137,35 @@ button { font-family: inherit; color: inherit; background: none; border: none; c
 .note-meta.mic-off .freq { min-width: 0; text-align: center; }
 .status { margin-top: 8px; font-size: 14px; color: var(--muted); min-height: 20px; transition: color 0.2s; }
 .status.in-tune { color: var(--accent); font-weight: 600; }
+.into-hint {
+  margin-top: 6px; padding: 8px 10px; border-radius: 12px;
+  background: var(--accent-dim); color: var(--text);
+  font-size: 13px; font-weight: 600; line-height: 1.35; min-height: 20px;
+}
+.into-hint[hidden] { display: none; }
+.into-hint.ok { color: var(--accent); }
+.into-hint.warn { background: rgba(245, 158, 11, 0.14); color: #fbbf24; }
 
 /* ---------- strings ---------- */
-.strings { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.strings { display: flex; justify-content: center; gap: 8px; flex-wrap: nowrap; }
 .string-btn {
   position: relative;
-  width: 52px; height: 54px; border-radius: 16px;
+  flex: 0 1 52px; min-width: 0; height: 54px; border-radius: 16px;
   background: var(--card); border: 1px solid var(--border);
-  display: flex; align-items: center; justify-content: center;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
   transition: border-color 0.15s, background 0.15s, transform 0.1s;
 }
 .string-btn:active { transform: scale(0.94); }
-.string-btn .s-note { font-size: 20px; font-weight: 700; }
+.string-btn .s-num { font-size: 10px; font-weight: 700; line-height: 1; color: var(--muted); }
+.string-btn.selected .s-num { color: var(--accent); }
+.string-btn .s-note { font-size: 20px; font-weight: 700; white-space: nowrap; }
+/* 7 cordes et plus : boutons plus étroits pour tenir sur une seule ligne */
+.strings.dense { gap: 5px; }
+.strings.dense .string-btn { height: 52px; border-radius: 12px; }
+.strings.dense .s-num { font-size: 9px; }
+.strings.dense .s-note { font-size: 15px; }
+.strings.dense .s-note sub { font-size: 9px; }
+.strings.dense .string-btn.tuned::after { width: 15px; height: 15px; font-size: 10px; top: -5px; right: -4px; }
 .string-btn.selected { border-color: var(--accent); background: var(--accent-dim); }
 .string-btn.tuned::after {
   content: "✓";
@@ -160,7 +177,7 @@ button { font-family: inherit; color: inherit; background: none; border: none; c
 }
 
 /* ---------- bottom controls ---------- */
-.controls { display: flex; gap: 10px; margin-top: auto; }
+.controls { display: flex; gap: 8px; margin-top: auto; }
 .ctrl {
   flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px;
   background: var(--card); border: 1px solid var(--border); border-radius: 16px;
@@ -168,7 +185,7 @@ button { font-family: inherit; color: inherit; background: none; border: none; c
   transition: border-color 0.15s, color 0.15s, background 0.15s;
 }
 .ctrl .ctrl-icon { font-size: 20px; line-height: 1.1; }
-.ctrl .ctrl-label { font-size: 12px; font-weight: 600; }
+.ctrl .ctrl-label { font-size: 12px; font-weight: 600; white-space: nowrap; }
 .ctrl.active { color: var(--accent); border-color: var(--accent); background: var(--accent-dim); }
 .ctrl:active { transform: scale(0.97); }
 
@@ -458,6 +475,6 @@ button { font-family: inherit; color: inherit; background: none; border: none; c
 .update-banner:active { transform: translate(-50%, 1px); }
 
 @media (max-width: 370px) {
-  .string-btn { width: 42px; height: 48px; }
+  .string-btn { height: 48px; }
   .note-name { font-size: 48px; }
 }

@@ -20,6 +20,7 @@ class AudioEngine {
     this.yinCMND = null;
     this.noiseFloor = 0.003;    // plancher de bruit suivi en continu
     this.freqHistory = [];      // détections récentes pour lissage médian
+    this.minFreq = 80;          // fréquence de la corde la plus grave (réglée par l'app)
   }
 
   // Initialise le contexte audio et le micro. -> true si le micro est prêt.
@@ -94,8 +95,12 @@ class AudioEngine {
   /* ---------------- Détection de hauteur (YIN) ---------------- */
 
   yinDetect(buf, sr) {
-    const W = AudioEngine.YIN_WINDOW;
-    const tauMax = Math.min(Math.floor(sr / 22), buf.length - W - 1);
+    // Fenêtre et plage de périodes adaptées à la corde la plus grave : au
+    // moins ~2,5 périodes dans la fenêtre pour éviter les erreurs d'octave
+    const lowF = Math.max(22, this.minFreq * 0.65);
+    const tauMax = Math.min(Math.ceil(sr / lowF), buf.length - 2049);
+    const W = Math.max(AudioEngine.YIN_WINDOW,
+      Math.min(Math.ceil(2.5 * sr / (this.minFreq || 80)), buf.length - tauMax - 1, 4096));
     const tauMin = Math.max(2, Math.floor(sr / 1200));
     if (tauMax <= tauMin) return -1;
 
@@ -153,6 +158,17 @@ class AudioEngine {
     }
     if (tau === -1) return -1;
 
+    // Anti-erreur d'octave : si la période double (ou triple) est nettement
+    // meilleure que celle retenue, c'était une sous-période (harmonique 2 ou 3
+    // dominante, fondamentale faible sur les cordes graves). Garde-fou : une
+    // période déjà quasi parfaite (< 0,04) est considérée comme la bonne.
+    for (const k of (yinCMND[tau] > 0.04 ? [3, 2] : [])) {
+      const t2 = Math.round(tau * k);
+      if (t2 + 2 > tauMax) continue;
+      let m = t2, mv = yinCMND[t2];
+      for (let d = -2; d <= 2; d++) if (yinCMND[t2 + d] < mv) { mv = yinCMND[t2 + d]; m = t2 + d; }
+      if (mv < yinCMND[tau] * 0.5 && mv < AudioEngine.YIN_THRESHOLD) { tau = m; break; }
+    }
     // Interpolation parabolique (précision sub-échantillon)
     let betterTau = tau;
     if (tau > 1 && tau < tauMax) {
@@ -165,12 +181,36 @@ class AudioEngine {
     return (freq >= 22 && freq <= 1300) ? freq : -1;
   }
 
+  /* ---------------- Harmonique vs note appuyée ---------------- */
+
+  // Amplitude à une fréquence donnée (Goertzel, fenêtre de Hann)
+  toneAmp(freq, N) {
+    const buf = this.timeBuf;
+    const w = 2 * Math.PI * freq / this.ctx.sampleRate;
+    const coeff = 2 * Math.cos(w);
+    let s1 = 0, s2 = 0;
+    for (let i = 0; i < N; i++) {
+      const s0 = buf[i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / (N - 1))) + coeff * s1 - s2;
+      s2 = s1; s1 = s0;
+    }
+    return Math.sqrt(Math.max(0, s1 * s1 + s2 * s2 - coeff * s1 * s2));
+  }
+
+  // Rapport (2ᵉ + 3ᵉ partiels) / fondamentale : faible pour un harmonique
+  // (son quasi sinusoïdal), élevé pour une note appuyée (timbre riche).
+  overtoneRatio(freq) {
+    const N = 4096;
+    const a1 = this.toneAmp(freq, N);
+    if (a1 < 1e-6) return 1;
+    return (this.toneAmp(freq * 2, N) + this.toneAmp(freq * 3, N)) / a1;
+  }
+
   /* ---------------- Lissage : médiane des dernières détections ---------------- */
 
   pushFreq(f) {
     const now = performance.now();
     if (f > 0) this.freqHistory.push({ f, t: now });
-    while (this.freqHistory.length && now - this.freqHistory[0].t > 300) this.freqHistory.shift();
+    while (this.freqHistory.length && now - this.freqHistory[0].t > 400) this.freqHistory.shift();
   }
 
   stableFreq() {

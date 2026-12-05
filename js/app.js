@@ -27,6 +27,14 @@ class App {
       displayCents: 0,            // valeur lissée pour l'aiguille
       inTune: false,
       holdStart: 0,
+      outStart: 0,                // début de sortie de plage d'une corde validée
+      smoothCents: null,          // écart lissé (moyenne exponentielle)
+      lastTarget: -1,
+      octave: false,              // note jouée = octave de la corde (intonation, case 12)
+      harmonic: false,            // l'octave jouée est un harmonique (non appuyée)
+      harmonicRatio: null,        // rapport de partiels lissé
+      intonation: false,          // mode intonation guidée
+      intoString: -1,             // corde à vide validée en mode intonation
       customTunings: [],
       customPreset: null,
     };
@@ -109,7 +117,11 @@ class App {
     state.tuned = this.stringMidis().map(() => false);
     state.celebrated = false;
     state.holdStart = 0;
+    state.outStart = 0;
+    state.smoothCents = null;
+    state.lastTarget = -1;
     state.selectedString = 0;
+    state.intoString = -1;
     state.auto = true;
     this.ui.renderStrings();
     this.ui.renderPresetLabel();
@@ -124,6 +136,7 @@ class App {
     const audio = this.audio;
     if (audio.micOk && audio.analyser && ts - this.lastDetect >= 40) {
       this.lastDetect = ts;
+      audio.minFreq = this.midiToFreq(Math.min(...this.stringMidis()));
       audio.pushFreq(audio.detect());
       this.processDetection();
     }
@@ -139,6 +152,8 @@ class App {
         state.detectedFreq = -1;
         state.inTune = false;
         state.holdStart = 0;
+        state.outStart = 0;
+        state.smoothCents = null;
       }
       return;
     }
@@ -146,29 +161,81 @@ class App {
     state.lastValidTime = now;
 
     const midis = this.stringMidis();
+    const dist = (i, mult = 1) => Math.abs(Music.centsOff(f, this.midiToFreq(midis[i]) * mult));
     let target = state.selectedString;
+    let octave = false;
 
-    if (state.auto) {
-      // Corde la plus proche de la fréquence détectée
-      let best = 0, bestAbs = Infinity;
-      midis.forEach((m, i) => {
-        const c = Math.abs(Music.centsOff(f, this.midiToFreq(m)));
-        if (c < bestAbs) { bestAbs = c; best = i; }
-      });
-      if (best !== target) {
-        target = best;
-        state.selectedString = best;
-        state.holdStart = 0;
-        this.ui.renderStrings();
-      }
+    // Mode intonation : une fois la corde à vide validée, on reste verrouillé
+    // dessus (même si son octave coïncide avec une autre corde) tant que la
+    // note jouée reste proche de la corde ou de son octave.
+    let locked = state.intonation && state.auto && state.intoString === target;
+    if (locked && dist(target) > Music.STICKY_CENTS && dist(target, 2) > Music.STICKY_CENTS) {
+      locked = false;
+      state.intoString = -1;
     }
 
-    state.cents = Math.max(-50, Math.min(50, Music.centsOff(f, this.midiToFreq(midis[target]))));
-    state.inTune = Math.abs(state.cents) <= Music.IN_TUNE_CENTS;
+    if (state.auto && !locked) {
+      let best = 0, bestAbs = Infinity;
+      midis.forEach((_, i) => {
+        const c = dist(i);
+        if (c < bestAbs) { bestAbs = c; best = i; }
+      });
+      // La corde courante est conservée tant que la note reste proche d'elle,
+      // ou de son octave (case 12 / harmonique) si aucune autre corde à vide
+      // ne correspond ; sinon on bascule sur la corde la plus proche.
+      if (dist(target) > Music.STICKY_CENTS) {
+        if (dist(target, 2) <= Music.STICKY_CENTS && !midis.some((_, i) => i !== target && dist(i) <= 50)) {
+          octave = true;
+        } else {
+          target = best;
+        }
+      }
+    } else {
+      octave = dist(target, 2) < dist(target);
+    }
+
+    if (target !== state.selectedString) {
+      state.selectedString = target;
+      this.ui.renderStrings();
+    }
+    if (target !== state.lastTarget || octave !== state.octave) {
+      state.lastTarget = target;
+      state.octave = octave;
+      state.holdStart = 0;
+      state.outStart = 0;
+      state.smoothCents = null;
+      state.harmonicRatio = null;
+    }
+
+    // Harmonique ou note appuyée (timbre) : uniquement utile pour l'octave
+    if (octave && this.audio.timeBuf) {
+      const r = this.audio.overtoneRatio(f);
+      state.harmonicRatio = state.harmonicRatio === null ? r : state.harmonicRatio + 0.3 * (r - state.harmonicRatio);
+    }
+    state.harmonic = octave && state.harmonicRatio !== null && state.harmonicRatio < Music.HARMONIC_RATIO;
+
+    // Écart lissé (moyenne exponentielle) pour une lecture stable
+    const raw = Music.centsOff(f, this.midiToFreq(midis[target]) * (octave ? 2 : 1));
+    state.smoothCents = state.smoothCents === null ? raw : state.smoothCents + 0.3 * (raw - state.smoothCents);
+    const smooth = state.smoothCents;
+    state.cents = Math.max(-50, Math.min(50, smooth));
+    const tol = octave && state.intonation ? Music.INTO_OK_CENTS : Music.IN_TUNE_CENTS;
+    state.inTune = Math.abs(smooth) <= tol;
+
+    // L'intonation (octave) ne modifie pas la validation de la corde à vide
+    if (octave) {
+      state.holdStart = 0;
+      state.outStart = 0;
+      return;
+    }
 
     // Validation de la corde (maintien dans la zone juste)
     if (state.inTune) {
+      state.outStart = 0;
       if (!state.holdStart) state.holdStart = now;
+      if (now - state.holdStart >= Music.HOLD_MS) {
+        if (state.intonation) state.intoString = target;
+      }
       if (now - state.holdStart >= Music.HOLD_MS && !state.tuned[target]) {
         state.tuned[target] = true;
         this.audio.playDing();
@@ -179,6 +246,17 @@ class App {
       }
     } else {
       state.holdStart = 0;
+      // Corde validée puis désaccordée : invalidation (revalidable ensuite)
+      if (state.tuned[target] && Math.abs(smooth) > Music.UNTUNE_CENTS && Math.abs(smooth) < 100) {
+        if (!state.outStart) state.outStart = now;
+        if (now - state.outStart >= Music.UNTUNE_MS) {
+          state.tuned[target] = false;
+          state.outStart = 0;
+          this.ui.renderStrings();
+        }
+      } else {
+        state.outStart = 0;
+      }
     }
   }
 
@@ -316,6 +394,14 @@ class App {
 
     el.autoBtn.addEventListener("click", () => {
       state.auto = !state.auto;
+      state.holdStart = 0;
+      ui.renderControls();
+    });
+
+    el.intoBtn.addEventListener("click", () => {
+      state.intonation = !state.intonation;
+      state.intoString = -1;
+      state.auto = true;
       state.holdStart = 0;
       ui.renderControls();
     });

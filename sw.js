@@ -1,5 +1,5 @@
 /* Accordo — service worker : cache hors-ligne minimal */
-const CACHE = "accordo-v17";
+const CACHE = "accordo-v20";
 const ASSETS = [
   "./",
   "./index.html",

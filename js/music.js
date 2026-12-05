@@ -82,6 +82,11 @@ class Music {
   };
 
   static IN_TUNE_CENTS = 5;      // tolérance "juste"
+  static INTO_OK_CENTS = 3;      // tolérance d'intonation (case 12 vs corde à vide)
+  static HARMONIC_RATIO = 0.3;   // sous ce rapport de partiels : harmonique (non appuyée)
+  static UNTUNE_CENTS = 8;       // au-delà (maintenu), la corde validée est invalidée
+  static UNTUNE_MS = 400;        // durée hors plage avant invalidation
+  static STICKY_CENTS = 35;      // la corde (ou son octave) reste sélectionnée en auto dans cette plage
   static HOLD_MS = 1000;         // durée de maintien pour valider une corde
   static CALIB_MIN = 415;
   static CALIB_MAX = 465;
